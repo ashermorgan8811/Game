@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VOID RUNNER</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --cyan: #00f5ff;
+    --magenta: #ff00c8;
+    --yellow: #ffea00;
+    --dark: #03040a;
+    --mid: #0a0d1a;
+    --grid: rgba(0,245,255,0.04);
+  }
+
+  body {
+    background: var(--dark);
+    color: var(--cyan);
+    font-family: 'Orbitron', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  #wrapper {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  #hud {
+    display: flex;
+    justify-content: space-between;
+    width: 480px;
+    font-size: 11px;
+    letter-spacing: 0.15em;
+    color: rgba(0,245,255,0.6);
+    font-family: 'Share Tech Mono', monospace;
+    padding: 0 4px;
+  }
+
+  #hud span { color: var(--cyan); font-weight: bold; }
+
+  canvas {
+    display: block;
+    border: 1px solid rgba(0,245,255,0.2);
+    box-shadow:
+      0 0 0 1px rgba(0,245,255,0.05),
+      0 0 30px rgba(0,245,255,0.08),
+      0 0 80px rgba(0,245,255,0.04),
+      inset 0 0 60px rgba(0,0,0,0.8);
+    border-radius: 4px;
+    cursor: none;
+  }
+
+  #overlay {
+    position: absolute;
+    top: 30px;
+    left: 0; right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    pointer-events: none;
+  }
+
+  #overlay.hidden { display: none; }
+
+  .title {
+    font-size: 52px;
+    font-weight: 900;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    text-shadow:
+      0 0 10px var(--cyan),
+      0 0 30px var(--cyan),
+      0 0 80px rgba(0,245,255,0.5);
+    animation: flicker 4s infinite;
+  }
+
+  .subtitle {
+    font-size: 10px;
+    letter-spacing: 0.4em;
+    color: var(--magenta);
+    text-shadow: 0 0 10px var(--magenta);
+    font-family: 'Share Tech Mono', monospace;
+  }
+
+  .score-display {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--yellow);
+    text-shadow: 0 0 10px var(--yellow), 0 0 30px rgba(255,234,0,0.4);
+    letter-spacing: 0.1em;
+  }
+
+  .prompt {
+    font-size: 11px;
+    letter-spacing: 0.25em;
+    color: rgba(0,245,255,0.5);
+    animation: blink 1.2s step-end infinite;
+    font-family: 'Share Tech Mono', monospace;
+  }
+
+  .lives-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: rgba(255,0,200,0.6);
+  }
+
+  @keyframes flicker {
+    0%,19%,21%,23%,25%,54%,56%,100% { opacity: 1; }
+    20%,22%,24%,55% { opacity: 0.7; }
+  }
+
+  @keyframes blink {
+    0%,100% { opacity: 1; } 50% { opacity: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="wrapper">
+  <div id="hud">
+    <div>SCORE <span id="score-hud">000000</span></div>
+    <div>BEST <span id="best-hud">000000</span></div>
+    <div>LIVES <span id="lives-hud">♦♦♦</span></div>
+    <div>WAVE <span id="wave-hud">01</span></div>
+  </div>
+  <div style="position:relative;">
+    <canvas id="c" width="480" height="600"></canvas>
+    <div id="overlay">
+      <div class="title">VOID<br>RUNNER</div>
+      <div class="subtitle">— DODGE THE DEBRIS —</div>
+      <div class="score-display" id="final-score" style="display:none"></div>
+      <div class="prompt" id="prompt-text">[ CLICK OR PRESS SPACE TO LAUNCH ]</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const overlay = document.getElementById('overlay');
+const finalScoreEl = document.getElementById('final-score');
+const promptText = document.getElementById('prompt-text');
+const scoreHud = document.getElementById('score-hud');
+const bestHud = document.getElementById('best-hud');
+const livesHud = document.getElementById('lives-hud');
+const waveHud = document.getElementById('wave-hud');
+
+const CYAN = '#00f5ff';
+const MAGENTA = '#ff00c8';
+const YELLOW = '#ffea00';
+
+let state = 'title'; // title | playing | dead
+let score = 0, best = 0, lives = 3, wave = 1;
+let ship, asteroids, particles, bullets, stars;
+let lastTime = 0, spawnTimer = 0, shootTimer = 0;
+let frameCount = 0;
+let shakeFrames = 0;
+let invincible = 0;
+let mouseX = W/2, mouseY = H*0.8;
+
+// ─── Stars ───────────────────────────────────────────
+function makeStars() {
+  stars = Array.from({length: 120}, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: Math.random() * 1.4 + 0.2,
+    speed: Math.random() * 0.6 + 0.1,
+    bright: Math.random()
+  }));
+}
+
+// ─── Ship ─────────────────────────────────────────────
+function makeShip() {
+  return { x: W/2, y: H * 0.82, r: 14, trail: [] };
+}
+
+// ─── Asteroid ─────────────────────────────────────────
+function makeAsteroid(wave) {
+  const side = Math.random() < 0.8 ? 'top' : (Math.random() < 0.5 ? 'left' : 'right');
+  let x, y, vx, vy;
+  const speed = 1.2 + wave * 0.18 + Math.random() * 1.2;
+  if (side === 'top') {
+    x = Math.random() * W; y = -30;
+    const ang = Math.PI/2 + (Math.random()-0.5)*0.9;
+    vx = Math.cos(ang)*speed; vy = Math.sin(ang)*speed;
+  } else if (side === 'left') {
+    x = -30; y = Math.random() * H * 0.7;
+    const ang = (Math.random()-0.5)*0.7;
+    vx = Math.cos(ang)*speed; vy = Math.sin(ang)*speed;
+  } else {
+    x = W+30; y = Math.random() * H * 0.7;
+    const ang = Math.PI + (Math.random()-0.5)*0.7;
+    vx = Math.cos(ang)*speed; vy = Math.sin(ang)*speed;
+  }
+  const r = 12 + Math.random() * 20;
+  const pts = Math.floor(7 + Math.random()*5);
+  const shape = Array.from({length:pts}, (_,i) => {
+    const a = (i/pts)*Math.PI*2;
+    const d = r * (0.7 + Math.random()*0.5);
+    return [Math.cos(a)*d, Math.sin(a)*d];
+  });
+  return { x, y, vx, vy, r, shape, rot: Math.random()*Math.PI*2, rotSpeed: (Math.random()-0.5)*0.03 };
+}
+
+// ─── Particles ────────────────────────────────────────
+function burst(x, y, color, count=12) {
+  for (let i=0;i<count;i++) {
+    const ang = Math.random()*Math.PI*2;
+    const spd = Math.random()*4+1;
+    particles.push({
+      x, y,
+      vx: Math.cos(ang)*spd,
+      vy: Math.sin(ang)*spd,
+      life: 1, decay: 0.02+Math.random()*0.03,
+      r: Math.random()*3+1,
+      color
+    });
+  }
+}
+
+function thrustParticle(ship) {
+  const ang = Math.PI/2 + (Math.random()-0.5)*0.5;
+  particles.push({
+    x: ship.x + (Math.random()-0.5)*6,
+    y: ship.y + 14,
+    vx: (Math.random()-0.5)*0.8,
+    vy: Math.random()*2+1,
+    life: 1, decay: 0.08,
+    r: Math.random()*2.5+1,
+    color: Math.random()<0.5 ? CYAN : MAGENTA
+  });
+}
+
+// ─── Reset ────────────────────────────────────────────
+function reset() {
+  score = 0; lives = 3; wave = 1;
+  ship = makeShip();
+  asteroids = [];
+  particles = [];
+  bullets = [];
+  spawnTimer = 0; shootTimer = 0; frameCount = 0;
+  invincible = 0; shakeFrames = 0;
+  mouseX = W/2; mouseY = H*0.82;
+  makeStars();
+  updateHud();
+}
+
+function updateHud() {
+  scoreHud.textContent = String(score).padStart(6,'0');
+  bestHud.textContent = String(best).padStart(6,'0');
+  livesHud.textContent = '♦'.repeat(lives) + '◇'.repeat(Math.max(0,3-lives));
+  waveHud.textContent = String(wave).padStart(2,'0');
+}
+
+// ─── Draw helpers ─────────────────────────────────────
+function drawShip(x, y, alpha=1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+
+  // Glow
+  const g = ctx.createRadialGradient(0,0,2,0,0,20);
+  g.addColorStop(0, 'rgba(0,245,255,0.25)');
+  g.addColorStop(1, 'transparent');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0,0,20,0,Math.PI*2); ctx.fill();
+
+  // Body
+  ctx.strokeStyle = CYAN;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = CYAN;
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(12, 10);
+  ctx.lineTo(6, 6);
+  ctx.lineTo(0, 8);
+  ctx.lineTo(-6, 6);
+  ctx.lineTo(-12, 10);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Cockpit
+  ctx.fillStyle = 'rgba(0,245,255,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(0, -4, 4, 7, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // Wing accents
+  ctx.strokeStyle = MAGENTA;
+  ctx.lineWidth = 1;
+  ctx.shadowColor = MAGENTA;
+  ctx.beginPath();
+  ctx.moveTo(-12,10); ctx.lineTo(-9,4);
+  ctx.moveTo(12,10); ctx.lineTo(9,4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawAsteroid(a) {
+  ctx.save();
+  ctx.translate(a.x, a.y);
+  ctx.rotate(a.rot);
+  ctx.strokeStyle = 'rgba(180,120,255,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = 'rgba(140,80,255,0.6)';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = 'rgba(60,20,80,0.5)';
+  ctx.beginPath();
+  ctx.moveTo(a.shape[0][0], a.shape[0][1]);
+  for (let i=1;i<a.shape.length;i++) ctx.lineTo(a.shape[i][0], a.shape[i][1]);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawBullet(b) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.shadowColor = YELLOW;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = YELLOW;
+  ctx.beginPath();
+  ctx.arc(0, 0, 3, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawStars() {
+  stars.forEach(s => {
+    const flicker = 0.4 + 0.6 * Math.abs(Math.sin(frameCount * 0.01 + s.bright * 100));
+    ctx.globalAlpha = flicker * 0.7;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+// ─── Update ───────────────────────────────────────────
+function update(dt) {
+  frameCount++;
+
+  // Stars scroll
+  stars.forEach(s => {
+    s.y += s.speed;
+    if (s.y > H) { s.y = -2; s.x = Math.random()*W; }
+  });
+
+  if (state !== 'playing') return;
+
+  // Ship follows mouse smoothly
+  const tx = Math.max(20, Math.min(W-20, mouseX));
+  const ty = Math.max(60, Math.min(H-30, mouseY));
+  ship.x += (tx - ship.x) * 0.12;
+  ship.y += (ty - ship.y) * 0.12;
+
+  // Trail
+  ship.trail.unshift({x: ship.x, y: ship.y});
+  if (ship.trail.length > 12) ship.trail.pop();
+
+  // Thrust particles
+  if (frameCount % 2 === 0) thrustParticle(ship);
+
+  // Auto shoot
+  shootTimer++;
+  const shootRate = Math.max(12, 22 - wave);
+  if (shootTimer >= shootRate) {
+    bullets.push({ x: ship.x, y: ship.y - 14, vy: -9 });
+    shootTimer = 0;
+  }
+
+  // Bullets
+  bullets = bullets.filter(b => b.y > -10);
+  bullets.forEach(b => b.y += b.vy);
+
+  // Spawn asteroids
+  const spawnRate = Math.max(28, 70 - wave * 4);
+  spawnTimer++;
+  if (spawnTimer >= spawnRate) {
+    asteroids.push(makeAsteroid(wave));
+    spawnTimer = 0;
+  }
+
+  // Asteroids
+  asteroids.forEach(a => {
+    a.x += a.vx; a.y += a.vy; a.rot += a.rotSpeed;
+  });
+  asteroids = asteroids.filter(a => a.x > -80 && a.x < W+80 && a.y < H+80 && a.y > -80);
+
+  // Bullet-asteroid collisions
+  bullets.forEach(b => {
+    asteroids.forEach((a, ai) => {
+      const dx = b.x-a.x, dy = b.y-a.y;
+      if (Math.sqrt(dx*dx+dy*dy) < a.r) {
+        burst(a.x, a.y, 'rgba(140,80,255,0.9)', 10);
+        asteroids.splice(ai, 1);
+        b.dead = true;
+        score += 10 + wave;
+        updateHud();
+      }
+    });
+  });
+  bullets = bullets.filter(b => !b.dead);
+
+  // Ship-asteroid collisions
+  if (invincible <= 0) {
+    asteroids.forEach((a, ai) => {
+      const dx = ship.x-a.x, dy = ship.y-a.y;
+      if (Math.sqrt(dx*dx+dy*dy) < a.r + ship.r * 0.7) {
+        burst(ship.x, ship.y, CYAN, 18);
+        burst(a.x, a.y, MAGENTA, 14);
+        asteroids.splice(ai, 1);
+        lives--;
+        invincible = 120;
+        shakeFrames = 20;
+        updateHud();
+        if (lives <= 0) {
+          state = 'dead';
+          if (score > best) best = score;
+          updateHud();
+          showDead();
+        }
+      }
+    });
+  } else {
+    invincible--;
+  }
+
+  // Particles
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy;
+    p.vy += 0.05;
+    p.life -= p.decay;
+  });
+  particles = particles.filter(p => p.life > 0);
+
+  // Wave progression
+  const waveScore = wave * 200;
+  if (score >= waveScore) wave = Math.min(20, Math.floor(score/200)+1);
+  waveHud.textContent = String(wave).padStart(2,'0');
+}
+
+// ─── Draw ─────────────────────────────────────────────
+function draw() {
+  // Screen shake
+  let sx=0, sy=0;
+  if (shakeFrames > 0) {
+    sx = (Math.random()-0.5)*8;
+    sy = (Math.random()-0.5)*8;
+    shakeFrames--;
+  }
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  // Background
+  ctx.fillStyle = '#03040a';
+  ctx.fillRect(-10,-10,W+20,H+20);
+
+  // Scan lines
+  ctx.save();
+  for (let y=0; y<H; y+=3) {
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0,y,W,1);
+  }
+  ctx.restore();
+
+  drawStars();
+
+  if (state === 'playing' || state === 'dead') {
+    // Ship trail
+    ship.trail.forEach((t,i) => {
+      const a = (1 - i/ship.trail.length) * 0.25;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = CYAN;
+      ctx.shadowColor = CYAN;
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y+10, 3*(1-i/ship.trail.length), 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Ship
+    const alpha = invincible > 0 ? (Math.floor(invincible/6)%2===0 ? 0.3 : 1) : 1;
+    drawShip(ship.x, ship.y, alpha);
+
+    // Bullets
+    bullets.forEach(drawBullet);
+
+    // Asteroids
+    asteroids.forEach(drawAsteroid);
+  }
+
+  // Particles
+  particles.forEach(p => {
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Vignette
+  const vg = ctx.createRadialGradient(W/2,H/2,H*0.3,W/2,H/2,H*0.8);
+  vg.addColorStop(0, 'transparent');
+  vg.addColorStop(1, 'rgba(0,0,5,0.7)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.restore();
+}
+
+// ─── Loop ─────────────────────────────────────────────
+function loop(ts) {
+  const dt = Math.min((ts - lastTime)/16.67, 3);
+  lastTime = ts;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ─── Overlay helpers ──────────────────────────────────
+function showTitle() {
+  overlay.classList.remove('hidden');
+  document.querySelector('.title').style.display = '';
+  document.querySelector('.subtitle').style.display = '';
+  finalScoreEl.style.display = 'none';
+  promptText.textContent = '[ CLICK OR PRESS SPACE TO LAUNCH ]';
+}
+
+function showDead() {
+  overlay.classList.remove('hidden');
+  document.querySelector('.title').style.display = 'none';
+  document.querySelector('.subtitle').style.display = 'none';
+  finalScoreEl.style.display = '';
+  finalScoreEl.textContent = `SCORE: ${String(score).padStart(6,'0')}`;
+  promptText.textContent = '[ CLICK OR SPACE TO RETRY ]';
+}
+
+function startGame() {
+  overlay.classList.add('hidden');
+  reset();
+  state = 'playing';
+}
+
+// ─── Input ────────────────────────────────────────────
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  mouseX = e.clientX - r.left;
+  mouseY = e.clientY - r.top;
+});
+
+function handleStart() {
+  if (state === 'title' || state === 'dead') startGame();
+}
+
+canvas.addEventListener('click', handleStart);
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); handleStart(); }
+});
+
+// ─── Boot ─────────────────────────────────────────────
+makeStars();
+ship = makeShip();
+asteroids = []; particles = []; bullets = [];
+showTitle();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
